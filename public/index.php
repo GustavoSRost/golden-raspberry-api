@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use App\AwardIntervals;
-use App\MovieRepository;
+use App\MovieDatabase;
 
 ini_set('display_errors', '0');
 
@@ -27,8 +27,7 @@ if (!in_array($_SERVER['REQUEST_METHOD'], ['GET', 'HEAD'], true)) {
 }
 
 try {
-    $movies = new MovieRepository();
-    array_map('error_log', $movies->import(getenv('CSV_PATH') ?: __DIR__ . '/../data/Movielist.csv'));
+    $movies = MovieDatabase::open(getenv('CSV_PATH') ?: __DIR__ . '/../data/Movielist.csv');
 
     $respond(200, AwardIntervals::minAndMax($movies->winners()));
 } catch (Throwable $exception) {

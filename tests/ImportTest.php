@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use App\CsvMovieImporter;
 use App\MovieRepository;
 use PDO;
 use PDOException;
@@ -15,10 +16,12 @@ final class ImportTest extends TestCase
     private const CSV = __DIR__ . '/../data/Movielist.csv';
 
     private MovieRepository $movies;
+    private CsvMovieImporter $importer;
 
     protected function setUp(): void
     {
         $this->movies = new MovieRepository();
+        $this->importer = new CsvMovieImporter($this->movies);
     }
 
     public function testCreatesTheSchema(): void
@@ -31,10 +34,10 @@ final class ImportTest extends TestCase
 
     public function testImportsEveryRecordOnlyOnce(): void
     {
-        self::assertSame([], $this->movies->import(self::CSV));
+        self::assertSame([], $this->importer->import(self::CSV));
         $links = $this->column('SELECT COUNT(*) FROM movie_producers');
 
-        $this->movies->import(self::CSV);
+        $this->importer->import(self::CSV);
 
         self::assertSame([206], $this->column('SELECT COUNT(*) FROM movies'));
         self::assertSame([42], $this->column('SELECT COUNT(*) FROM movies WHERE winner = 1'));
@@ -43,7 +46,7 @@ final class ImportTest extends TestCase
 
     public function testLinksEachProducerOfAMovieIndividually(): void
     {
-        $this->movies->import(self::CSV);
+        $this->importer->import(self::CSV);
 
         self::assertSame(
             ['Bob Cavallo', 'Joe Ruffalo', 'Steve Fargnoli'],
@@ -57,7 +60,7 @@ final class ImportTest extends TestCase
 
     public function testHandlesEmptyDuplicatedAndInconsistentValues(): void
     {
-        $warnings = $this->movies->import($this->csv(
+        $warnings = $this->importer->import($this->csv(
             "\u{FEFF}" . <<<'CSV'
             year;title;studios;producers;winner
             2000;Valid;Studio;Eva;yes
@@ -82,7 +85,7 @@ final class ImportTest extends TestCase
 
     public function testAcceptsRowsEndingWithAnExtraDelimiter(): void
     {
-        $warnings = $this->movies->import($this->csv(
+        $warnings = $this->importer->import($this->csv(
             "year;title;studios;producers;winner\n2000;First;Studio;Ana;yes;\n2003;Second;Studio;Ana;yes;;"
         ));
 
@@ -94,7 +97,7 @@ final class ImportTest extends TestCase
     {
         $this->expectException(RuntimeException::class);
 
-        $this->movies->import($this->csv("year;title;studios;producers;winner\n2000;First;Studio;Jos\xE9;yes"));
+        $this->importer->import($this->csv("year;title;studios;producers;winner\n2000;First;Studio;Jos\xE9;yes"));
     }
 
     public function testEnforcesTheRelationBetweenMoviesAndProducers(): void
@@ -108,14 +111,14 @@ final class ImportTest extends TestCase
     {
         $this->expectException(RuntimeException::class);
 
-        $this->movies->import($this->csv("ano;filme\n2000;Qualquer"));
+        $this->importer->import($this->csv("ano;filme\n2000;Qualquer"));
     }
 
     public function testRejectsAMissingFile(): void
     {
         $this->expectException(RuntimeException::class);
 
-        $this->movies->import(__DIR__ . '/missing.csv');
+        $this->importer->import(__DIR__ . '/missing.csv');
     }
 
     private function csv(string $content): string

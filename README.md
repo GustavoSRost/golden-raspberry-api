@@ -22,7 +22,7 @@ composer start
 
 A API fica disponível em `http://localhost:8000`.
 
-## Testes de integração
+## Testes
 
 ```bash
 composer test
@@ -59,9 +59,11 @@ curl http://localhost:8000/producers/award-intervals
 | Arquivo | Responsabilidade |
 |---|---|
 | `src/AwardIntervals.php` | Regra de negócio, sem dependência de banco ou HTTP |
-| `src/MovieRepository.php` | SQLite em memória, importação do CSV e consulta |
+| `src/CsvMovieImporter.php` | Leitura e validação do CSV |
+| `src/MovieDatabase.php` | Importa o CSV uma vez e reaproveita o banco SQLite |
+| `src/MovieRepository.php` | SQLite, gravação e consulta |
 | `public/index.php` | Rota e respostas HTTP |
-| `tests/` | Testes de integração |
+| `tests/` | Testes unitários e de integração |
 
 ## Dados
 
@@ -71,8 +73,8 @@ O arquivo é `data/Movielist.csv`, em UTF-8. Para usar outro com o mesmo formato
 CSV_PATH=/caminho/arquivo.csv composer start
 ```
 
-- O banco em memória existe durante uma requisição; o CSV é importado a cada uma. No PHP,
-  cada requisição é uma nova execução da aplicação.
+- O CSV é importado uma única vez para um SQLite no diretório temporário do sistema, identificado
+  pelo hash do conteúdo. Requisições seguintes reaproveitam o banco; se o CSV mudar, um novo é criado.
 - Arquivos fora de UTF-8 são recusados com erro 500, e o motivo vai para o log.
 - Colunas vazias sobrando no fim da linha, como em `;yes;`, são desconsideradas.
 - Produtores são separados por `,`, ` and ` ou `, and `.
