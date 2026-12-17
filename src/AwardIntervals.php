@@ -6,34 +6,41 @@ namespace App;
 
 final class AwardIntervals
 {
+    /** @param list<array{producer: string, year: int}> $wins em ordem crescente de ano */
     public static function minAndMax(array $wins): array
     {
-        usort($wins, static fn (array $a, array $b): int
-            => strcmp($a['producer'], $b['producer']) ?: $a['year'] <=> $b['year']);
+        $last = [];
+        $min = $max = [];
+        $minValue = PHP_INT_MAX;
+        $maxValue = PHP_INT_MIN;
 
-        $intervals = [];
-        foreach ($wins as $index => $win) {
-            $previous = $wins[$index - 1] ?? null;
-            if ($previous !== null && $previous['producer'] === $win['producer']) {
-                $intervals[] = [
-                    'producer' => $win['producer'],
-                    'interval' => $win['year'] - $previous['year'],
-                    'previousWin' => $previous['year'],
-                    'followingWin' => $win['year'],
+        foreach ($wins as ['producer' => $producer, 'year' => $year]) {
+            if (isset($last[$producer])) {
+                $interval = $year - $last[$producer];
+                $item = [
+                    'producer' => $producer,
+                    'interval' => $interval,
+                    'previousWin' => $last[$producer],
+                    'followingWin' => $year,
                 ];
+
+                if ($interval < $minValue) {
+                    $minValue = $interval;
+                    $min = [$item];
+                } elseif ($interval === $minValue) {
+                    $min[] = $item;
+                }
+
+                if ($interval > $maxValue) {
+                    $maxValue = $interval;
+                    $max = [$item];
+                } elseif ($interval === $maxValue) {
+                    $max[] = $item;
+                }
             }
+            $last[$producer] = $year;
         }
 
-        if ($intervals === []) {
-            return ['min' => [], 'max' => []];
-        }
-
-        $values = array_column($intervals, 'interval');
-        $matching = static fn (int $target): array => array_values(array_filter(
-            $intervals,
-            static fn (array $item): bool => $item['interval'] === $target
-        ));
-
-        return ['min' => $matching(min($values)), 'max' => $matching(max($values))];
+        return ['min' => $min, 'max' => $max];
     }
 }
