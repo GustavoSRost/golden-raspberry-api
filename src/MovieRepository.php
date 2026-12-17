@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App;
 
 use PDO;
+use PDOStatement;
 use RuntimeException;
+use Throwable;
 
 final class MovieRepository
 {
@@ -33,11 +35,24 @@ final class MovieRepository
 
     private const SEPARATOR = '/\s*,\s*(?:and\s+)?|\s+and\s+/u';
 
+    private PDOStatement $insertMovie;
+    private PDOStatement $insertProducer;
+    private PDOStatement $linkProducer;
+
     public function __construct(public readonly PDO $pdo = new PDO('sqlite::memory:'))
     {
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->exec('PRAGMA foreign_keys = ON');
         $pdo->exec(self::SCHEMA);
+
+        $this->insertMovie = $pdo->prepare(
+            'INSERT OR IGNORE INTO movies (year, title, studios, winner) VALUES (?, ?, ?, ?)'
+        );
+        $this->insertProducer = $pdo->prepare('INSERT OR IGNORE INTO producers (name) VALUES (?)');
+        $this->linkProducer = $pdo->prepare(
+            'INSERT OR IGNORE INTO movie_producers (movie_id, producer_id)
+             SELECT ?, id FROM producers WHERE name = ?'
+        );
     }
 
     public function import(string $path): array
@@ -47,6 +62,15 @@ final class MovieRepository
         }
 
         $file = fopen($path, 'r');
+        try {
+            return $this->importRows($file);
+        } finally {
+            fclose($file);
+        }
+    }
+
+    private function importRows($file): array
+    {
         $read = static fn (): array|false => fgetcsv($file, null, ';', '"', '');
 
         $header = array_map(
@@ -59,28 +83,32 @@ final class MovieRepository
 
         $warnings = [];
         $this->pdo->beginTransaction();
-        for ($line = 2; ($fields = $read()) !== false; $line++) {
-            if ($fields === [null]) {
-                continue;
-            }
+        try {
+            for ($line = 2; ($fields = $read()) !== false; $line++) {
+                if ($fields === [null]) {
+                    continue;
+                }
 
-            if (preg_match('//u', implode('', $fields)) !== 1) {
-                throw new RuntimeException("O CSV deve estar em UTF-8 (linha {$line})");
-            }
+                if (preg_match('//u', implode('', $fields)) !== 1) {
+                    throw new RuntimeException("O CSV deve estar em UTF-8 (linha {$line})");
+                }
 
-            if (trim(implode('', array_slice($fields, count($header)))) !== '') {
-                $warnings[] = "Linha {$line} ignorada: colunas além do cabeçalho";
-                continue;
-            }
+                if (trim(implode('', array_slice($fields, count($header)))) !== '') {
+                    $warnings[] = "Linha {$line} ignorada: colunas além do cabeçalho";
+                    continue;
+                }
 
-            $row = array_combine($header, array_pad(array_slice($fields, 0, count($header)), count($header), ''));
-            $problem = $this->save(array_map(static fn (?string $value): string => trim((string) $value), $row));
-            if ($problem !== null) {
-                $warnings[] = "Linha {$line} ignorada: {$problem}";
+                $row = array_combine($header, array_pad(array_slice($fields, 0, count($header)), count($header), ''));
+                $problem = $this->save(array_map(static fn (?string $value): string => trim((string) $value), $row));
+                if ($problem !== null) {
+                    $warnings[] = "Linha {$line} ignorada: {$problem}";
+                }
             }
+        } catch (Throwable $exception) {
+            $this->pdo->rollBack();
+            throw $exception;
         }
         $this->pdo->commit();
-        fclose($file);
 
         return $warnings;
     }
@@ -92,14 +120,12 @@ final class MovieRepository
              FROM movies m
              JOIN movie_producers mp ON mp.movie_id = m.id
              JOIN producers p ON p.id = mp.producer_id
-             WHERE m.winner = ?'
+             WHERE m.winner = ?
+             ORDER BY m.year, p.name'
         );
         $statement->execute([1]);
 
-        return array_map(
-            static fn (array $win): array => ['producer' => (string) $win['producer'], 'year' => (int) $win['year']],
-            $statement->fetchAll(PDO::FETCH_ASSOC)
-        );
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
 
     private function save(array $row): ?string
@@ -112,27 +138,21 @@ final class MovieRepository
             return 'título vazio';
         }
 
-        $movie = $this->pdo->prepare(
-            'INSERT OR IGNORE INTO movies (year, title, studios, winner) VALUES (?, ?, ?, ?)'
-        );
-        $movie->execute([
+        $this->insertMovie->execute([
             (int) $row['year'],
             $row['title'],
             $row['studios'],
             (int) (strtolower($row['winner']) === 'yes'),
         ]);
 
-        if ($movie->rowCount() === 0) {
+        if ($this->insertMovie->rowCount() === 0) {
             return 'repete ano e título';
         }
 
         $movieId = $this->pdo->lastInsertId();
         foreach (preg_split(self::SEPARATOR, $row['producers'], flags: PREG_SPLIT_NO_EMPTY) as $name) {
-            $this->pdo->prepare('INSERT OR IGNORE INTO producers (name) VALUES (?)')->execute([$name]);
-            $this->pdo->prepare(
-                'INSERT OR IGNORE INTO movie_producers (movie_id, producer_id)
-                 SELECT ?, id FROM producers WHERE name = ?'
-            )->execute([$movieId, $name]);
+            $this->insertProducer->execute([$name]);
+            $this->linkProducer->execute([$movieId, $name]);
         }
 
         return null;

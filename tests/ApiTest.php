@@ -14,6 +14,7 @@ final class ApiTest extends TestCase
 
     private $server = null;
     private string $baseUrl = '';
+    private ?string $csvPath = null;
 
     protected function tearDown(): void
     {
@@ -21,6 +22,11 @@ final class ApiTest extends TestCase
             proc_terminate($this->server);
             proc_close($this->server);
             $this->server = null;
+        }
+
+        if ($this->csvPath !== null) {
+            unlink($this->csvPath);
+            $this->csvPath = null;
         }
     }
 
@@ -109,8 +115,9 @@ final class ApiTest extends TestCase
     {
         $environment = getenv();
         if ($csv !== null) {
-            $environment['CSV_PATH'] = tempnam(sys_get_temp_dir(), 'csv');
-            file_put_contents($environment['CSV_PATH'], $csv);
+            $this->csvPath = tempnam(sys_get_temp_dir(), 'csv');
+            file_put_contents($this->csvPath, $csv);
+            $environment['CSV_PATH'] = $this->csvPath;
         }
 
         $socket = stream_socket_server('tcp://127.0.0.1:0');
