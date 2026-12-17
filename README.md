@@ -58,8 +58,7 @@ curl http://localhost:8000/producers/award-intervals
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `src/AwardIntervals.php` | Regra de negócio, sem dependência de banco ou HTTP |
-| `src/MovieRepository.php` | SQLite em memória, importação do CSV e consulta |
+| `src/MovieRepository.php` | SQLite em memória, importação do CSV e cálculo dos intervalos (consulta SQL com `LAG`) |
 | `public/index.php` | Rota e respostas HTTP |
 | `tests/` | Testes de integração |
 

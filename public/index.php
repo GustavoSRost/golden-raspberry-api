@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\AwardIntervals;
 use App\MovieRepository;
 
 ini_set('display_errors', '0');
@@ -30,7 +29,7 @@ try {
     $movies = new MovieRepository();
     array_map('error_log', $movies->import(getenv('CSV_PATH') ?: __DIR__ . '/../data/Movielist.csv'));
 
-    $respond(200, AwardIntervals::minAndMax($movies->winners()));
+    $respond(200, $movies->awardIntervals());
 } catch (Throwable $exception) {
     error_log((string) $exception);
     $respond(500, ['error' => 'Erro interno do servidor']);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App;
 
 use PDO;
+use PDOStatement;
 use RuntimeException;
 
 final class MovieRepository
@@ -33,11 +34,26 @@ final class MovieRepository
 
     private const SEPARATOR = '/\s*,\s*(?:and\s+)?|\s+and\s+/u';
 
+    private PDOStatement $insertMovie;
+    private PDOStatement $insertProducers;
+    private PDOStatement $linkProducers;
+
     public function __construct(public readonly PDO $pdo = new PDO('sqlite::memory:'))
     {
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->exec('PRAGMA foreign_keys = ON');
         $pdo->exec(self::SCHEMA);
+
+        $this->insertMovie = $pdo->prepare(
+            'INSERT OR IGNORE INTO movies (year, title, studios, winner) VALUES (?, ?, ?, ?)'
+        );
+        $this->insertProducers = $pdo->prepare(
+            'INSERT OR IGNORE INTO producers (name) SELECT value FROM json_each(?)'
+        );
+        $this->linkProducers = $pdo->prepare(
+            'INSERT OR IGNORE INTO movie_producers (movie_id, producer_id)
+             SELECT ?, id FROM producers WHERE name IN (SELECT value FROM json_each(?))'
+        );
     }
 
     public function import(string $path): array
@@ -85,21 +101,33 @@ final class MovieRepository
         return $warnings;
     }
 
-    public function winners(): array
+    /** @return array{min: list<array>, max: list<array>} */
+    public function awardIntervals(): array
     {
-        $statement = $this->pdo->prepare(
-            'SELECT p.name AS producer, m.year
-             FROM movies m
-             JOIN movie_producers mp ON mp.movie_id = m.id
-             JOIN producers p ON p.id = mp.producer_id
-             WHERE m.winner = ?'
-        );
-        $statement->execute([1]);
+        $gaps = 'SELECT * FROM (
+                    SELECT p.name AS producer,
+                           m.year - LAG(m.year) OVER w AS interval,
+                           LAG(m.year) OVER w AS previousWin,
+                           m.year AS followingWin
+                    FROM movies m
+                    JOIN movie_producers mp ON mp.movie_id = m.id
+                    JOIN producers p ON p.id = mp.producer_id
+                    WHERE m.winner = 1
+                    WINDOW w AS (PARTITION BY p.id ORDER BY m.year)
+                 ) WHERE interval IS NOT NULL';
 
-        return array_map(
-            static fn (array $win): array => ['producer' => (string) $win['producer'], 'year' => (int) $win['year']],
-            $statement->fetchAll(PDO::FETCH_ASSOC)
-        );
+        // FETCH_GROUP agrupa pela 1ª coluna ('min'/'max'), sem loop em PHP
+        $groups = $this->pdo->query(
+            "WITH gaps AS ({$gaps})
+             SELECT 'min' AS kind, producer, interval, previousWin, followingWin
+             FROM gaps WHERE interval = (SELECT MIN(interval) FROM gaps)
+             UNION ALL
+             SELECT 'max', producer, interval, previousWin, followingWin
+             FROM gaps WHERE interval = (SELECT MAX(interval) FROM gaps)
+             ORDER BY followingWin, producer"
+        )->fetchAll(PDO::FETCH_GROUP | PDO::FETCH_ASSOC);
+
+        return array_merge(['min' => [], 'max' => []], $groups);
     }
 
     private function save(array $row): ?string
@@ -112,28 +140,24 @@ final class MovieRepository
             return 'título vazio';
         }
 
-        $movie = $this->pdo->prepare(
-            'INSERT OR IGNORE INTO movies (year, title, studios, winner) VALUES (?, ?, ?, ?)'
-        );
-        $movie->execute([
+        $this->insertMovie->execute([
             (int) $row['year'],
             $row['title'],
             $row['studios'],
             (int) (strtolower($row['winner']) === 'yes'),
         ]);
 
-        if ($movie->rowCount() === 0) {
+        if ($this->insertMovie->rowCount() === 0) {
             return 'repete ano e título';
         }
 
         $movieId = $this->pdo->lastInsertId();
-        foreach (preg_split(self::SEPARATOR, $row['producers'], flags: PREG_SPLIT_NO_EMPTY) as $name) {
-            $this->pdo->prepare('INSERT OR IGNORE INTO producers (name) VALUES (?)')->execute([$name]);
-            $this->pdo->prepare(
-                'INSERT OR IGNORE INTO movie_producers (movie_id, producer_id)
-                 SELECT ?, id FROM producers WHERE name = ?'
-            )->execute([$movieId, $name]);
-        }
+        $names = json_encode(
+            preg_split(self::SEPARATOR, $row['producers'], flags: PREG_SPLIT_NO_EMPTY),
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
+        );
+        $this->insertProducers->execute([$names]);
+        $this->linkProducers->execute([$movieId, $names]);
 
         return null;
     }
